@@ -39,7 +39,7 @@ import {
 } from './modules/observability/telemetry.js';
 
 export interface InjectOptions {
-  readonly method: 'GET' | 'POST' | 'OPTIONS';
+  readonly method: 'GET' | 'POST' | 'OPTIONS' | 'HEAD';
   readonly url: string;
   readonly payload?: unknown;
   readonly headers?: Record<string, string>;
@@ -524,8 +524,22 @@ export function buildServer(initialSeedBalanceMinor = 500_000, serverOptions: Bu
       return bodyOwnerId === authedOwnerId ? bodyOwnerId : null;
     };
 
-    if (options.method === 'GET' && options.url === '/readyz') {
+    if ((options.method === 'GET' || options.method === 'HEAD') && options.url === '/readyz') {
       const ready = serverOptions.readinessCheck ? await serverOptions.readinessCheck() : true;
+      if (options.method === 'HEAD') {
+        const totalMs = Math.round((performance.now() - reqStartMs) * 100) / 100;
+        return {
+          statusCode: ready ? 200 : 503,
+          headers: {
+            ...corsHeaders,
+            'x-request-id': traceId,
+            'x-response-time-ms': String(totalMs),
+            'content-length': '0',
+          },
+          body: '',
+          json: <T>() => ({} as T),
+        };
+      }
       return reply(ready ? 200 : 503, {
         status: ready ? 'ready' : 'not_ready',
         service: '@payguard/api',
@@ -533,10 +547,10 @@ export function buildServer(initialSeedBalanceMinor = 500_000, serverOptions: Bu
       });
     }
 
-    if (options.method === 'GET' && (options.url === '/healthz' || options.url === '/health')) {
+    if ((options.method === 'GET' || options.method === 'HEAD') && (options.url === '/healthz' || options.url === '/health')) {
       const paypalSandboxReady = Boolean(serverOptions.paypalExecutor);
       const ledgerStore = ledger instanceof PostgresLedger ? 'postgres' : 'in_memory';
-      return reply(200, {
+      const body = {
         status: 'ok',
         service: '@payguard/api',
         fiduciaryLaw: 'The LLM proposes; deterministic financial policies dispose.',
@@ -545,7 +559,22 @@ export function buildServer(initialSeedBalanceMinor = 500_000, serverOptions: Bu
         ledgerStore,
         demoLedger: ledgerStore === 'in_memory',
         timestamp: new Date().toISOString(),
-      });
+      };
+      if (options.method === 'HEAD') {
+        const totalMs = Math.round((performance.now() - reqStartMs) * 100) / 100;
+        return {
+          statusCode: 200,
+          headers: {
+            ...corsHeaders,
+            'x-request-id': traceId,
+            'x-response-time-ms': String(totalMs),
+            'content-length': '0',
+          },
+          body: '',
+          json: <T>() => ({} as T),
+        };
+      }
+      return reply(200, body);
     }
 
     if (options.method === 'POST' && options.url === '/v1/evaluate') {
